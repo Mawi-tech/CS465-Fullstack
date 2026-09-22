@@ -70,7 +70,3 @@ typings/
 
 # Visual Studio
 .vs/
-
-# Local agent working files
-.claude/
-claude-worktrees/
