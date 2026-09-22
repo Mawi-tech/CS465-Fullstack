@@ -8,46 +8,34 @@ const jwt = require('jsonwebtoken'); // Enable JSON Web Tokens
 router.route('/register').post(authController.register);
 router.route('/login').post(authController.login);
 
-// Method to authenticate our JWT
+// Authenticate a "Bearer <token>" Authorization header.
+//
+// This must fail closed: next() is only reachable once jwt.verify has actually
+// returned a payload. Do not rewrite this using the callback form of
+// jwt.verify. jsonwebtoken runs that callback synchronously, so the previous
+// version called next() unconditionally after it -- a bad token was rejected
+// only because res.sendStatus(401).json(...) threw ERR_HTTP_HEADERS_SENT and
+// the exception unwound the middleware first. Dropping just the stray .json()
+// sends the 401 and then runs the route handler anyway. The synchronous
+// try/catch removes both bugs at once. See tests/auth.test.js.
 function authenticateJWT(req, res, next) {
-    // console.log('In Middleware');
-
     const authHeader = req.headers['authorization'];
-    // console.log('Auth Header: ' + authHeader);
 
-    if (authHeader == null)
-    {
-        console.log('Auth Header Required but NOT PRESENT!');
-        return res.sendStatus(401);
+    if (authHeader == null) {
+        return res.status(401).json({ message: 'Authorization header required' });
     }
 
-    let headers = authHeader.split(' ');
-    if (headers.length < 1)
-    {
-        console.log('Not enough tokens in Auth Header: ' + headers.length);
-        return res.sendStatus(501);
+    const headers = authHeader.split(' ');
+    if (headers.length !== 2 || headers[0] !== 'Bearer' || !headers[1]) {
+        return res.status(401).json({ message: 'Authorization header must be "Bearer <token>"' });
     }
 
-    const token = authHeader.split(' ')[1];
-    // console.log('Token: ' + token);
-
-    if (token == null)
-    {
-        console.log('Null Bearer Token');
-        return res.sendStatus(401);
+    try {
+        req.auth = jwt.verify(headers[1], process.env.JWT_SECRET);
+        return next();
+    } catch {
+        return res.status(401).json({ message: 'Token validation error' });
     }
-
-    // console.log(process.env.JWT_SECRET);
-
-    // console.log(jwt.decode(token));
-    const verified = jwt.verify(token, process.env.JWT_SECRET, (err, verified) => {
-        if (err)
-        {
-            return res.sendStatus(401).json('Token Validation Error!');
-        }
-        req.auth = verified; // Set the auth param to the decoded object
-    });
-    next(); // We need to continue or this will hang forever
 }
 
 router
@@ -59,6 +47,7 @@ router
     .route('/trips/:tripCode')
     .get(tripsController.tripsFindByCode)
     .put(authenticateJWT, tripsController.tripsUpdateTrip)
-    .delete(tripsController.tripsDeleteTrip);
+    .delete(authenticateJWT, tripsController.tripsDeleteTrip);
 
 module.exports = router;
+module.exports.authenticateJWT = authenticateJWT;
